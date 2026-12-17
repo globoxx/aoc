@@ -38,7 +38,7 @@ class Point:
         return self.manhattan_distance(other) == 1
     
     def is_diagonal(self, other):
-        return self.manhattan_distance(other) == 2
+        return abs(self.x - other.x) == abs(self.y - other.y) == 1
     
     def is_in_grid(self, grid):
         return 0 <= self.y < len(grid) and 0 <= self.x < len(grid[0])
@@ -56,7 +56,7 @@ class Board:
         for y in range(len(lines)):
             for x in range(len(lines[y])):
                 board[Point(y, x)] = lines[y][x]
-        self.lines = lines
+        self.lines = [list(line) for line in lines]
         self.board = board
         self.width = len(lines[0])
         self.height = len(lines)
@@ -74,6 +74,7 @@ class Board:
         if not isinstance(point, Point):
             point = Point(*point)
         self.board[point] = value
+        self.lines[point.y][point.x] = value
         
     def show(self):
         for y in range(max(p.y for p in self.board) + 1):
@@ -146,13 +147,16 @@ class Board:
         return regions_precised
     
     def get_pattern(self, start: Point, with_diagonals=False) -> list[Point]:
-        regions = self.get_regions()
-        
-        for _, groups in regions.items():
-            for group in groups:
-                if start in group:
-                    return group
-        return []
+        if start not in self.board:
+            return []
+        positions = [start]
+        visited = {start}
+        for point in positions:
+            for adjacent in self.get_adjacent_positions(point, with_diagonals):
+                if adjacent not in visited and self.get_at(adjacent) == self.get_at(start):
+                    visited.add(adjacent)
+                    positions.append(adjacent)
+        return positions
     
     def get_shortest_path(self, start: Point, end: Point, walls: list[Point], with_diagonals=False) -> list[Point]:
         visited = set()
@@ -172,7 +176,7 @@ class Board:
     
     def get_shortest_path_astar(self, start: Point, end: Point, walls: set[Point], with_diagonals=False):
         def heuristic(a: Point, b: Point) -> int:
-            return a.manhattan_distance(b)
+            return a.chebyshev_distance(b) if with_diagonals else a.manhattan_distance(b)
         
         open_set = [(0, start, [])]
         closed_set = set()
@@ -290,7 +294,7 @@ class Board:
                 return
         
             if current == end:
-                paths.append(path + [end])
+                paths.append(path)
                 return
             
             visited.add(current)
@@ -349,6 +353,8 @@ def get_oriented_groups(points: list[tuple[Point, Point]]) -> list[list[tuple[Po
     return groups
 
 def merge_intervals(intervals: list[list]) -> list[list]:
+    if not intervals:
+        return []
     intervals.sort()
     stack = []
     stack.append(intervals[0])
@@ -364,26 +370,51 @@ def merge_intervals(intervals: list[list]) -> list[list]:
 
     
 def find_optimal_assignment(matrix: list[list[int]]) -> list[tuple[int, int]]:
+    if not matrix or not matrix[0]:
+        return []
     n = len(matrix)
     m = len(matrix[0])
-    
-    for i in range(n):
-        min_value = min(matrix[i])
-        for j in range(m):
-            matrix[i][j] -= min_value
-            
-    for j in range(m):
-        min_value = min(matrix[i][j] for i in range(n))
-        for i in range(n):
-            matrix[i][j] -= min_value
-            
-    assignment = []
-    for i in range(n):
-        for j in range(m):
-            if matrix[i][j] == 0:
-                assignment.append((i, j))
+    if n > m:
+        return sorted((j, i) for i, j in find_optimal_assignment([list(row) for row in zip(*matrix)]))
+
+    # Hungarian algorithm: potentials and augmenting paths, with one-based indices.
+    u = [0] * (n + 1)
+    v = [0] * (m + 1)
+    matched = [0] * (m + 1)
+    previous = [0] * (m + 1)
+    for i in range(1, n + 1):
+        matched[0] = i
+        j0 = 0
+        minimum = [float('inf')] * (m + 1)
+        used = [False] * (m + 1)
+        while True:
+            used[j0] = True
+            i0 = matched[j0]
+            delta = float('inf')
+            j1 = 0
+            for j in range(1, m + 1):
+                if not used[j]:
+                    cost = matrix[i0 - 1][j - 1] - u[i0] - v[j]
+                    if cost < minimum[j]:
+                        minimum[j] = cost
+                        previous[j] = j0
+                    if minimum[j] < delta:
+                        delta = minimum[j]
+                        j1 = j
+            for j in range(m + 1):
+                if used[j]:
+                    u[matched[j]] += delta
+                    v[j] -= delta
+                else:
+                    minimum[j] -= delta
+            j0 = j1
+            if matched[j0] == 0:
                 break
-    return assignment
+        while j0:
+            j1 = previous[j0]
+            matched[j0] = matched[j1]
+            j0 = j1
+    return sorted((matched[j] - 1, j - 1) for j in range(1, m + 1) if matched[j])
 
 def compute_polygon_area(points: list[Point]) -> float:
     #A function to apply the Shoelace algorithm
@@ -392,11 +423,11 @@ def compute_polygon_area(points: list[Point]) -> float:
     sum2 = 0
 
     for i in range(0, n-1):
-        sum1 = sum1 + points[i][0] *  points[i+1][1]
-        sum2 = sum2 + points[i][1] *  points[i+1][0]
+        sum1 = sum1 + points[i].x * points[i+1].y
+        sum2 = sum2 + points[i].y * points[i+1].x
 
-    sum1 = sum1 + points[n-1][0]*points[0][1]   
-    sum2 = sum2 + points[0][0]*points[n-1][1]   
+    sum1 = sum1 + points[n-1].x * points[0].y
+    sum2 = sum2 + points[0].x * points[n-1].y
 
     area = abs(sum1 - sum2) / 2
     return area
